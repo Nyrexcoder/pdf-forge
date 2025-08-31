@@ -204,7 +204,7 @@ export function PdfForgeEditor() {
         if (inlineEditingId && !target.closest(`[data-object-id="${inlineEditingId}"]`)) {
             const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
             if (editor) {
-              handleInlineTextSave(inlineEditingId, editor.innerHTML);
+              handleInlineTextSave(inlineEditingId, editor.innerText);
             } else {
               setInlineEditingId(null);
             }
@@ -298,7 +298,7 @@ export function PdfForgeEditor() {
         if (inlineEditingId && inlineEditingId !== obj.id) {
             const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
             if (editor) {
-              handleInlineTextSave(inlineEditingId, editor.innerHTML);
+              handleInlineTextSave(inlineEditingId, editor.innerText);
             }
         }
         // Then, set the new editor.
@@ -312,7 +312,7 @@ export function PdfForgeEditor() {
     if(inlineEditingId) {
       const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
       if (editor) {
-        handleInlineTextSave(inlineEditingId, editor.innerHTML);
+        handleInlineTextSave(inlineEditingId, editor.innerText);
       }
     }
     
@@ -519,13 +519,14 @@ export function PdfForgeEditor() {
                               className={cn("w-full h-full box-border inline-editor", {
                                   "outline-none focus:ring-1 focus:ring-primary p-[1px]": isEditing,
                               })}
-                              dangerouslySetInnerHTML={{ __html: textObj.content }}
                               onBlur={(e) => {
                                   if (isEditing) {
-                                      handleInlineTextSave(textObj.id, e.currentTarget.innerHTML);
+                                      handleInlineTextSave(textObj.id, e.currentTarget.innerText);
                                   }
                               }}
-                          />
+                          >
+                            {textObj.content}
+                          </div>
 
                             {isEditing && (
                                 <div className="absolute -top-10 left-0 bg-background border rounded-md shadow-lg flex items-center p-1 z-10"
@@ -586,4 +587,5 @@ export function PdfForgeEditor() {
   );
 }
 
+    
     
