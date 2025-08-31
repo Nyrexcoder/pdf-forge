@@ -2,36 +2,55 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import Image from 'next/image';
-import { FileText, Download, UploadCloud, Type, Image as ImageIcon, MousePointer, Highlighter, Sparkles } from 'lucide-react';
-import type { PDFDocumentProxy, PageViewport, TextItem } from 'react-pdf/dist/cjs/shared/types';
+import {
+  FileText,
+  Download,
+  UploadCloud,
+  Type,
+  Image as ImageIcon,
+  MousePointer,
+  Highlighter,
+  Pen,
+  Square,
+  Circle,
+  ArrowRight,
+  Minus,
+} from 'lucide-react';
+import type { PDFDocumentProxy } from 'react-pdf/dist/cjs/shared/types';
 import { Button } from '@/components/ui/button';
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { Document, Page, pdfjs } from 'react-pdf';
-import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 
 pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
-type Tool = 'select' | 'text' | 'image' | 'highlight';
+type Tool = 'select' | 'text' | 'image' | 'draw' | 'shape' | 'highlight';
+type ShapeType = 'rectangle' | 'circle' | 'line' | 'arrow';
 
 interface PdfObject {
   id: string;
   page: number;
-  type: 'text' | 'image';
+  type: 'text' | 'image' | 'drawing' | 'shape';
   x: number;
   y: number;
-  width: number;
-  height: number;
-  content: string; // For text, this is the text content. For images, the data URL.
-  rotation: number;
+  width?: number;
+  height?: number;
+  content: string; // Text content, image data URL, or drawing path data
+  rotation?: number;
+  // Drawing specific
+  path?: string; 
+  strokeWidth?: number;
+  stroke?: string;
+  // Shape specific
+  shape?: ShapeType;
+  fill?: string;
 }
 
 export function PdfForgeEditor() {
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [numPages, setNumPages] = useState<number>();
-  const [pageNumber, setPageNumber] = useState<number>(1);
+  const [numPages, setNumPages] = useState<number>(0);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   
   const [objects, setObjects] = useState<Record<string, PdfObject>>({});
@@ -40,69 +59,32 @@ export function PdfForgeEditor() {
 
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
-  const { toast } = useToast();
+  const drawingCanvasRef = useRef<SVGSVGElement>(null);
   
-  const [inlineEditorState, setInlineEditorState] = useState({
-    visible: false,
-    top: 0,
-    left: 0,
-  });
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [currentPath, setCurrentPath] = useState('');
 
-  const pdfDocument = useMemo(() => {
-    if (!pdfFile) return null;
-    return pdfjs.getDocument(URL.createObjectURL(pdfFile)).promise;
-  }, [pdfFile]);
+  const { toast } = useToast();
 
-  const onDocumentLoadSuccess = (doc: PDFDocumentProxy): void => {
-    setNumPages(doc.numPages);
-    setPageNumber(1);
+  const onDocumentLoadSuccess = ({ numPages: nextNumPages }: PDFDocumentProxy): void => {
+    setNumPages(nextNumPages);
     setObjects({});
   };
 
-  const onTextLayerSuccess = useCallback(async (textLayer: any) => {
-    if (!viewerRef.current || !pdfDocument) return;
-  
-    const page = textLayer.pageNumber;
-    const { width: viewerWidth, height: viewerHeight } = viewerRef.current.getBoundingClientRect();
-  
-    // The viewport needs to be fetched from the loaded PDF document promise.
-    const pdfPage = await pdfDocument.then(doc => doc.getPage(page));
-    const viewport = pdfPage.getViewport({ scale: 1 });
-    const scaleX = viewerWidth / viewport.width;
-    const scaleY = viewerHeight / viewport.height;
-  
-    const newObjects: Record<string, PdfObject> = {};
-    for (const item of textLayer.items as (TextItem & { width: number; height: number; transform: number[] })[]) {
-      const id = `page${page}-item${Math.random()}`;
-      const [fontHeight, , , , x, y] = item.transform;
-      
-      const rotation = Math.atan2(item.transform[1], item.transform[0]) * (180 / Math.PI);
-  
-      newObjects[id] = {
-        id,
-        page,
-        type: 'text',
-        x: x * scaleX,
-        y: (viewport.height - y) * scaleY - (fontHeight * scaleY),
-        width: item.width * scaleX,
-        height: fontHeight * scaleY,
-        content: item.str,
-        rotation,
-      };
-    }
-  
-    setObjects(prev => ({ ...prev, ...newObjects }));
-  }, [pdfDocument]);
-  
-
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (file && file.type === 'application/pdf') {
       setPdfFile(file);
       setObjects({});
+    } else {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid File Type',
+        description: 'Please upload a valid PDF file.',
+      });
     }
   };
-
+  
   const handleDownload = () => {
     toast({
       title: 'Download Started',
@@ -111,80 +93,107 @@ export function PdfForgeEditor() {
     // In a real app, this would trigger a backend process to generate the final PDF
   };
 
-  const handleObjectMouseDown = (id: string, e: React.MouseEvent) => {
-    if (activeTool === 'select') {
-      setActiveObjectId(id);
-      const obj = objects[id];
-       if (obj.type === 'text') {
-        setInlineEditorState({
-          visible: true,
-          top: e.clientY,
-          left: e.clientX,
-        });
-      } else {
-        setInlineEditorState({ visible: false, top: 0, left: 0 });
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (activeTool !== 'draw' || !viewerRef.current) return;
+
+    setIsDrawing(true);
+    const { left, top } = viewerRef.current.getBoundingClientRect();
+    const x = e.clientX - left;
+    const y = e.clientY - top;
+    setCurrentPath(`M ${x} ${y}`);
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDrawing || activeTool !== 'draw' || !viewerRef.current) return;
+
+    const { left, top } = viewerRef.current.getBoundingClientRect();
+    const x = e.clientX - left;
+    const y = e.clientY - top;
+    setCurrentPath(prev => `${prev} L ${x} ${y}`);
+  };
+
+  const handleCanvasMouseUp = () => {
+    if (!isDrawing || activeTool !== 'draw') return;
+    
+    setIsDrawing(false);
+    const newObjectId = `draw_${Date.now()}`;
+    const newObject: PdfObject = {
+      id: newObjectId,
+      page: 1, // This needs to be dynamic based on current page
+      type: 'drawing',
+      x: 0,
+      y: 0,
+      path: currentPath,
+      stroke: 'black',
+      strokeWidth: 2,
+      content: '',
+    };
+    setObjects(prev => ({ ...prev, [newObjectId]: newObject }));
+    setCurrentPath('');
+  };
+
+
+  const renderPageThumbnails = () => {
+    return Array.from(new Array(numPages), (el, index) => (
+      <div key={`thumb-${index + 1}`} className="mb-2 p-1 border-2 border-transparent hover:border-primary cursor-pointer">
+        <Document file={pdfFile} loading="">
+          <Page pageNumber={index + 1} width={100} renderTextLayer={false} renderAnnotationLayer={false} />
+        </Document>
+        <p className="text-center text-sm">Page {index + 1}</p>
+      </div>
+    ));
+  };
+
+  const renderObjectsForPage = (pageNumber: number) => {
+    return Object.values(objects).filter(obj => obj.page === pageNumber).map(obj => {
+      if (obj.type === 'drawing' && obj.path) {
+        return (
+          <path
+            key={obj.id}
+            d={obj.path}
+            stroke={obj.stroke}
+            strokeWidth={obj.strokeWidth}
+            fill="none"
+          />
+        );
       }
-    }
-  };
-  
-  const handleCanvasClick = (e: React.MouseEvent) => {
-    // If we click outside an active object, deactivate it.
-    if (activeObjectId && e.target === viewerRef.current) {
-      setActiveObjectId(null);
-      setInlineEditorState({ visible: false, top: 0, left: 0 });
-    }
+      return null;
+    });
   };
 
-  const handleTextChange = (id: string, newContent: string) => {
-    setObjects(prev => ({
-      ...prev,
-      [id]: {
-        ...prev[id],
-        content: newContent,
-      },
-    }));
+  const renderCurrentPage = () => {
+    if (!pdfFile) return null;
+    return (
+      <div
+        ref={viewerRef}
+        className="relative h-[1131px] w-[800px] bg-white shadow-lg mx-auto"
+        onMouseDown={handleCanvasMouseDown}
+        onMouseMove={handleCanvasMouseMove}
+        onMouseUp={handleCanvasMouseUp}
+        onMouseLeave={handleCanvasMouseUp} // End drawing if mouse leaves canvas
+      >
+        <Document file={pdfFile} onLoadSuccess={onDocumentLoadSuccess} loading="">
+          {Array.from(new Array(numPages), (el, index) => (
+            <Page
+              key={`page_${index + 1}`}
+              pageNumber={index + 1}
+              width={800}
+              className="!bg-transparent mb-4 shadow-lg"
+            />
+          ))}
+        </Document>
+        <svg
+          ref={drawingCanvasRef}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        >
+          {isDrawing && <path d={currentPath} stroke="black" strokeWidth={2} fill="none" />}
+          {renderObjectsForPage(1)}
+        </svg>
+      </div>
+    );
   };
 
-  const renderObjectsForPage = (page: number) => {
-    return Object.values(objects)
-      .filter(obj => obj.page === page)
-      .map(obj => {
-        const style: React.CSSProperties = {
-          position: 'absolute',
-          left: `${obj.x}px`,
-          top: `${obj.y}px`,
-          width: `${obj.width}px`,
-          height: `${obj.height}px`,
-          transform: `rotate(${obj.rotation}deg)`,
-          transformOrigin: 'top left',
-        };
 
-        const isActive = activeObjectId === obj.id;
-
-        if (obj.type === 'text') {
-          return (
-            <div
-              key={obj.id}
-              style={style}
-              className={cn(
-                'text-black whitespace-nowrap',
-                'cursor-pointer hover:outline-blue-400 hover:outline-dashed hover:outline-1',
-                { 'outline-blue-500 outline-2 outline': isActive && activeTool === 'select' }
-              )}
-              onMouseDown={(e) => handleObjectMouseDown(obj.id, e)}
-              contentEditable={isActive && activeTool === 'select'}
-              suppressContentEditableWarning
-              onBlur={(e) => handleTextChange(obj.id, e.currentTarget.textContent || '')}
-            >
-              {obj.content}
-            </div>
-          );
-        }
-
-        return null;
-      });
-  };
-  
   if (!pdfFile) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background">
@@ -196,12 +205,12 @@ export function PdfForgeEditor() {
             <CardTitle>Upload your PDF</CardTitle>
             <CardDescription>Drag and drop your file here or click to browse.</CardDescription>
           </CardHeader>
-          <div className="p-6 pt-0">
+          <CardContent>
             <Button size="lg" onClick={() => pdfInputRef.current?.click()}>
               Upload PDF
             </Button>
             <input type="file" ref={pdfInputRef} onChange={handleFileUpload} accept=".pdf" className="hidden" />
-          </div>
+          </CardContent>
         </Card>
       </div>
     );
@@ -211,84 +220,38 @@ export function PdfForgeEditor() {
     <div className="flex h-screen w-screen flex-col bg-muted/40">
       <header className="flex h-16 shrink-0 items-center justify-between border-b bg-background px-4">
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <FileText className="h-6 w-6 text-primary" />
-            <h1 className="text-xl font-bold text-primary">PDF Forge</h1>
-          </div>
-           <div className="flex items-center gap-1 rounded-md bg-muted p-1">
-            <Button variant={activeTool === 'select' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('select')}>
-              <MousePointer className="h-4 w-4" />
-            </Button>
-            <Button variant={activeTool === 'text' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('text')}>
-              <Type className="h-4 w-4" />
-            </Button>
-            <Button variant={activeTool === 'image' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('image')}>
-              <ImageIcon className="h-4 w-4" />
-            </Button>
-             <Button variant={activeTool === 'highlight' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('highlight')}>
-              <Highlighter className="h-4 w-4" />
-            </Button>
+          <div className="flex items-center gap-2 text-primary">
+            <FileText className="h-6 w-6" />
+            <h1 className="text-xl font-bold">PDF Forge</h1>
           </div>
         </div>
+        <div className="flex items-center gap-1 rounded-md bg-muted p-1">
+            <Button variant={activeTool === 'select' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('select')} title="Select"><MousePointer className="h-4 w-4" /></Button>
+            <Button variant={activeTool === 'text' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('text')} title="Add Text"><Type className="h-4 w-4" /></Button>
+            <Button variant={activeTool === 'image' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('image')} title="Add Image"><ImageIcon className="h-4 w-4" /></Button>
+            <Button variant={activeTool === 'draw' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('draw')} title="Draw"><Pen className="h-4 w-4" /></Button>
+            <Button variant={activeTool === 'highlight' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('highlight')} title="Highlight"><Highlighter className="h-4 w-4" /></Button>
+            <Button variant={activeTool === 'shape' ? 'secondary' : 'ghost'} size="icon" onClick={() => setActiveTool('shape')} title="Add Shape"><Square className="h-4 w-4" /></Button>
+        </div>
         <div className="flex items-center gap-2">
-          <Button onClick={handleDownload} disabled={Object.keys(objects).length === 0}>
-            <Download className="mr-2 h-4 w-4" /> Download
+          <Button onClick={handleDownload} disabled={isProcessing}>
+            <Download className="mr-2 h-4 w-4" /> Apply changes
           </Button>
         </div>
       </header>
-      <main className="flex-1 overflow-auto p-8" onClick={handleCanvasClick}>
-          <div className="mx-auto w-fit">
-            <div ref={viewerRef} className="relative h-[1131px] w-[800px] bg-white shadow-lg">
-              <Document file={pdfFile} onLoadSuccess={onDocumentLoadSuccess}>
-                <Page 
-                  pageNumber={pageNumber} 
-                  width={800} 
-                  renderTextLayer={true}
-                  onGetTextSuccess={onTextLayerSuccess}
-                  className="!bg-transparent"
-                />
-              </Document>
-              <div className="absolute inset-0">
-                {renderObjectsForPage(pageNumber)}
-              </div>
-            </div>
-          </div>
-          {numPages && (
-            <div className="mt-4 flex justify-center items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
-                disabled={pageNumber <= 1}
-              >
-                Previous
-              </Button>
-              <span>
-                Page {pageNumber} of {numPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
-                disabled={pageNumber >= numPages}
-              >
-                Next
-              </Button>
-            </div>
-          )}
+      <div className="flex flex-1 overflow-hidden">
+        <aside className="w-64 flex-shrink-0 border-r bg-background overflow-y-auto p-4">
+            <h2 className="text-lg font-semibold mb-4">Pages</h2>
+            {pdfFile && numPages > 0 ? (
+                 <ScrollArea className="h-full">
+                    {renderPageThumbnails()}
+                 </ScrollArea>
+            ) : <p className="text-sm text-muted-foreground">No pages found.</p>}
+        </aside>
+        <main className="flex-1 overflow-auto p-8">
+            {renderCurrentPage()}
         </main>
-         <Popover open={inlineEditorState.visible} onOpenChange={(isOpen) => setInlineEditorState(prev => ({...prev, visible: isOpen}))}>
-          <PopoverTrigger asChild>
-            <div style={{ top: inlineEditorState.top, left: inlineEditorState.left, position: 'fixed' }} />
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-1" side="top" align="center" sideOffset={5}>
-            <div className="flex items-center gap-1">
-              <Button variant="ghost" size="sm">
-                <Sparkles className="h-4 w-4 mr-2" /> Replace with AI
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+      </div>
     </div>
   );
 }
