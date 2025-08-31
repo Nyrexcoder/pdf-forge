@@ -53,14 +53,9 @@ interface Annotation extends Block {
 
 type EditorObject = TextBlock | ImageBlock;
 
-const initialTextBlocks: TextBlock[] = [
-  { id: 'text-1', x: 10, y: 10, width: 80, height: 15, type: 'text', content: 'This is a sample document title. You can edit this text.' },
-  { id: 'text-2', x: 10, y: 30, width: 80, height: 20, type: 'text', content: 'This is a paragraph. Click here to open the text editor and see AI-powered suggestions for line breaks to improve layout.' },
-];
+const initialTextBlocks: TextBlock[] = [];
 
-const initialImageBlocks: ImageBlock[] = [
-  { id: 'image-1', x: 10, y: 55, width: 40, height: 30, type: 'image', src: 'https://picsum.photos/400/300' },
-];
+const initialImageBlocks: ImageBlock[] = [];
 
 export function PdfForgeEditor() {
   const [pdfFile, setPdfFile] = useState<File | null>(null);

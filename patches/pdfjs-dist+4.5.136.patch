@@ -1,0 +1,28 @@
+diff --git a/node_modules/pdfjs-dist/build/pdf.mjs b/node_modules/pdfjs-dist/build/pdf.mjs
+index 3514e84..e2f01f8 100644
+--- a/node_modules/pdfjs-dist/build/pdf.mjs
++++ b/node_modules/pdfjs-dist/build/pdf.mjs
+@@ -5806,7 +5806,17 @@ function getFilenameFromUrl(url) {
+ }
+ if (typeof Promise.withResolvers !== "function") {
+   Promise.withResolvers = function () {
+-    const resolvers = {};
+-    const promise = new Promise((resolve, reject) => {
+-      resolvers.resolve = resolve;
+-      resolvers.reject = reject;
+-    });
+-    return {
+-      ...resolvers,
+-      promise
+-    };
++    let resolve, reject;
++    const promise = new Promise((res, rej) => {
++      resolve = res;
++      reject = rej;
++    });
++    return { promise, resolve, reject };
+   };
+ }
+ function shadow(obj, prop, value) {
+   Object.defineProperty(obj, prop, {
+     value,
