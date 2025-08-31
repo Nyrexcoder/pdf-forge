@@ -1,4 +1,5 @@
+'use server';
 import { config } from 'dotenv';
 config();
 
-import '@/ai/flows/parse-pdf-instructions.ts';
+// Flows are imported here to be registered with Genkit
