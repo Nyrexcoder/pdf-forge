@@ -250,12 +250,7 @@ export function PdfForgeEditor() {
         const height = ((endY - dragStart.y) / viewerRect.height) * 100;
       
         if (Math.abs(width) < 1 && Math.abs(height) < 1) { // It's a click
-            if (activeTool === 'text') {
-                const newText: TextBlock = { id: `text-${Date.now()}`, type: 'text', content: 'New Text', x, y, width: 20, height: 5, page: pageNumber };
-                setObjects(prev => [...prev, newText]);
-                setSelectedObjectId(newText.id);
-                setInlineEditingId(newText.id);
-            } else if (activeTool === 'image') {
+            if (activeTool === 'image') {
                 imageInputRef.current?.click();
             } else if (activeTool === 'comment') {
                 const newComment: Annotation = { id: `comment-${Date.now()}`, type: 'comment', content: 'New comment', x, y, width: 3, height: 4, page: pageNumber };
