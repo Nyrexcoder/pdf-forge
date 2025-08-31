@@ -10,7 +10,6 @@ import {
   MousePointer2,
   Save,
   Download,
-  Type,
   Underline,
   UploadCloud,
   Bold,
