@@ -19,6 +19,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useToast } from '@/hooks/use-toast';
 import { TextEditDialog } from '@/components/text-edit-dialog';
 import { cn } from '@/lib/utils';
+import { Document, Page, pdfjs } from 'react-pdf';
+import 'react-pdf/dist/esm/Page/AnnotationLayer.css';
+import 'react-pdf/dist/esm/Page/TextLayer.css';
+
+pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+
 
 type Tool = 'select' | 'text' | 'image' | 'highlight' | 'underline' | 'comment';
 
@@ -64,6 +70,8 @@ export function PdfForgeEditor() {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [isTextEditorOpen, setIsTextEditorOpen] = useState(false);
   const [editingText, setEditingText] = useState<TextBlock | null>(null);
+  const [numPages, setNumPages] = useState<number>();
+  const [pageNumber, setPageNumber] = useState<number>(1);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
@@ -148,6 +156,11 @@ export function PdfForgeEditor() {
     { id: 'underline', icon: Underline, name: 'Underline' },
     { id: 'comment', icon: MessageSquarePlus, name: 'Add Comment' },
   ];
+  
+    const onDocumentLoadSuccess = ({ numPages }: { numPages: number }): void => {
+    setNumPages(numPages);
+  };
+
 
   if (!pdfFile) {
     return (
@@ -210,7 +223,9 @@ export function PdfForgeEditor() {
                 className="relative h-[1131px] w-[800px] bg-white shadow-lg"
                 onClick={handleViewerClick}
                 >
-                <Image src="https://picsum.photos/800/1131" alt="PDF document" layout="fill" objectFit="cover" data-ai-hint="document paper" />
+                <Document file={pdfFile} onLoadSuccess={onDocumentLoadSuccess}>
+                    <Page pageNumber={pageNumber} width={800} />
+                </Document>
                 
                 {textBlocks.map(block => (
                   <div
