@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState, useRef, type MouseEvent } from 'react';
+import { useState, useRef, type MouseEvent, useEffect } from 'react';
 import Image from 'next/image';
 import {
   Highlighter,
@@ -13,13 +13,14 @@ import {
   Type,
   Underline,
   UploadCloud,
+  Bold,
+  Italic,
 } from 'lucide-react';
 import type { TextItem } from 'react-pdf/dist/cjs/shared/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
-import { TextEditDialog } from '@/components/text-edit-dialog';
 import { cn } from '@/lib/utils';
 import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/esm/Page/AnnotationLayer.css';
@@ -67,17 +68,29 @@ export function PdfForgeEditor() {
   const [objects, setObjects] = useState<EditorObject[]>([]);
   
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [inlineEditingId, setInlineEditingId] = useState<string | null>(null);
   const [dragAction, setDragAction] = useState<DragAction>(null);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
-  
-  const [isTextEditorOpen, setIsTextEditorOpen] = useState(false);
-  const [editingText, setEditingText] = useState<TextBlock | null>(null);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
+  const editingDivRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   
+  useEffect(() => {
+    if (inlineEditingId && editingDivRef.current) {
+        editingDivRef.current.focus();
+        // Move cursor to the end
+        const range = document.createRange();
+        const sel = window.getSelection();
+        range.selectNodeContents(editingDivRef.current);
+        range.collapse(false);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+    }
+  }, [inlineEditingId]);
+
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }): void => {
     setNumPages(numPages);
   };
@@ -165,28 +178,30 @@ export function PdfForgeEditor() {
     });
   };
   
-  const handleTextSave = (updatedBlock: TextBlock) => {
-    setObjects(prev => prev.map(obj => obj.id === updatedBlock.id ? updatedBlock : obj));
-    setEditingText(null);
+  const handleInlineTextSave = (id: string, newContent: string) => {
+    setObjects(prev => prev.map(obj => (obj.id === id ? { ...obj, content: newContent } : obj)));
+    setInlineEditingId(null);
   };
   
   const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
     if (!viewerRef.current) return;
     const viewerRect = viewerRef.current.getBoundingClientRect();
+    const target = e.target as HTMLElement;
 
+    // Deselect if clicking on canvas bg
+    if (target === viewerRef.current || target.closest('.react-pdf__Page')) {
+        setSelectedObjectId(null);
+        if (inlineEditingId && !target.closest(`[data-object-id="${inlineEditingId}"]`)) {
+            const editor = viewerRef.current.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
+            if (editor) {
+              handleInlineTextSave(inlineEditingId, editor.innerHTML);
+            }
+        }
+    }
+    
     const startX = e.clientX;
     const startY = e.clientY;
     setDragStart({ x: startX, y: startY });
-
-    // Click on canvas, not on an object
-    if (e.target === viewerRef.current || (e.target as HTMLElement).closest('.react-pdf__Page')) {
-      setSelectedObjectId(null);
-
-      // For tools that create objects on drag
-      if (['highlight', 'underline'].includes(activeTool)) {
-        setDragAction('resize-br'); // Use resize action for creation
-      }
-    }
   };
 
   const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
@@ -216,13 +231,17 @@ export function PdfForgeEditor() {
   };
   
   const handleMouseUp = (e: MouseEvent<HTMLDivElement>) => {
-    if (!viewerRef.current) return;
+    if (!viewerRef.current || !dragStart) {
+        setDragAction(null);
+        setDragStart(null);
+        return;
+    };
     const viewerRect = viewerRef.current.getBoundingClientRect();
     const x = ((e.clientX - viewerRect.left) / viewerRect.width) * 100;
     const y = ((e.clientY - viewerRect.top) / viewerRect.height) * 100;
 
     // Handle creation of new objects
-    if (!selectedObjectId && dragStart) {
+    if (!selectedObjectId) {
         const endX = e.clientX;
         const endY = e.clientY;
         const startXPercent = ((dragStart.x - viewerRect.left) / viewerRect.width) * 100;
@@ -234,8 +253,8 @@ export function PdfForgeEditor() {
             if (activeTool === 'text') {
                 const newText: TextBlock = { id: `text-${Date.now()}`, type: 'text', content: 'New Text', x, y, width: 20, height: 5, page: pageNumber };
                 setObjects(prev => [...prev, newText]);
-                setEditingText(newText);
-                setIsTextEditorOpen(true);
+                setSelectedObjectId(newText.id);
+                setInlineEditingId(newText.id);
             } else if (activeTool === 'image') {
                 imageInputRef.current?.click();
             } else if (activeTool === 'comment') {
@@ -243,10 +262,10 @@ export function PdfForgeEditor() {
                 setObjects(prev => [...prev, newComment]);
             }
         } else { // It's a drag
-            if (activeTool === 'highlight' || activeTool === 'underline') {
+            if (['highlight', 'underline'].includes(activeTool)) {
                 const newAnnotation: Annotation = {
                     id: `${activeTool}-${Date.now()}`,
-                    type: activeTool,
+                    type: activeTool as 'highlight' | 'underline',
                     x: Math.min(startXPercent, x),
                     y: Math.min(startYPercent, y),
                     width: Math.abs(width),
@@ -268,6 +287,12 @@ export function PdfForgeEditor() {
     if (activeTool !== 'select') return;
     
     setSelectedObjectId(obj.id);
+    if(inlineEditingId && inlineEditingId !== obj.id) {
+        const editor = viewerRef.current?.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
+        if(editor) {
+            handleInlineTextSave(inlineEditingId, editor.innerHTML);
+        }
+    }
     setDragAction(action);
     setDragStart({ x: e.clientX, y: e.clientY });
   };
@@ -275,10 +300,17 @@ export function PdfForgeEditor() {
   const handleObjectDoubleClick = (e: MouseEvent<HTMLDivElement>, obj: EditorObject) => {
     e.stopPropagation();
     if (obj.type === 'text') {
-      setEditingText(obj);
-      setIsTextEditorOpen(true);
+        setSelectedObjectId(obj.id);
+        setInlineEditingId(obj.id);
     }
   };
+  
+  const handleFormat = (e: MouseEvent<HTMLButtonElement>, command: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      editingDivRef.current?.focus();
+      document.execCommand(command, false);
+  }
 
   const tools: { id: Tool; icon: React.ElementType; name: string }[] = [
     { id: 'select', icon: MousePointer2, name: 'Select' },
@@ -292,6 +324,7 @@ export function PdfForgeEditor() {
   const getCursor = () => {
     if (activeTool === 'text') return 'text';
     if (['highlight', 'underline', 'image'].includes(activeTool)) return 'crosshair';
+    if(inlineEditingId) return 'default';
     return 'default';
   };
   
@@ -374,6 +407,7 @@ export function PdfForgeEditor() {
                 
                 {visibleObjects.map(obj => {
                     const isSelected = obj.id === selectedObjectId && activeTool === 'select';
+                    const isEditing = obj.id === inlineEditingId;
                     const style = {
                         left: `${obj.x}%`,
                         top: `${obj.y}%`,
@@ -387,17 +421,47 @@ export function PdfForgeEditor() {
                     return (
                         <div
                             key={obj.id}
+                            data-object-id={obj.id}
                             className={cn('absolute', 
-                              { 'cursor-move': activeTool === 'select' && !isPdfText },
-                              { 'cursor-text': isPdfText }
+                              { 'cursor-move': activeTool === 'select' && !isPdfText && !isEditing},
+                              { 'cursor-default': isEditing },
+                              { 'cursor-text': isPdfText && !isEditing }
                             )}
                             style={style}
-                            onMouseDown={(e) => !isPdfText && handleObjectMouseDown(e, obj)}
+                            onMouseDown={(e) => !isPdfText && !isEditing && handleObjectMouseDown(e, obj)}
                             onDoubleClick={(e) => handleObjectDoubleClick(e, obj)}
                         >
                             {obj.type === 'text' && (
-                                <div className="w-full h-full p-1 box-border" dangerouslySetInnerHTML={{ __html: obj.content.replace(/\n/g, '<br>') }} />
+                                <div
+                                    ref={isEditing ? editingDivRef : null}
+                                    contentEditable={isEditing}
+                                    suppressContentEditableWarning={true}
+                                    className={cn("w-full h-full p-1 box-border inline-editor", {
+                                        "outline-none focus:ring-2 focus:ring-primary": isEditing,
+                                    })}
+                                    dangerouslySetInnerHTML={{ __html: obj.content }}
+                                    onBlur={(e) => handleInlineTextSave(obj.id, e.currentTarget.innerHTML)}
+                                />
                             )}
+
+                            {isEditing && obj.type === 'text' && (
+                                <div className="absolute -top-10 left-0 bg-background border rounded-md shadow-lg flex items-center p-1 z-10">
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFormat(e, 'bold')}><Bold className="h-4 w-4" /></Button>
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFormat(e, 'italic')}><Italic className="h-4 w-4" /></Button>
+                                    <div className="w-px h-5 bg-border mx-1"></div>
+                                    <Button 
+                                        variant="ghost" 
+                                        size="sm" 
+                                        onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            handleInlineTextSave(obj.id, editingDivRef.current!.innerHTML);
+                                        }}
+                                    >
+                                      Apply
+                                    </Button>
+                                </div>
+                            )}
+
                             {obj.type === 'image' && (
                                 <Image src={obj.src} alt="PDF Image" layout="fill" objectFit="cover" data-ai-hint="user image" />
                             )}
@@ -411,7 +475,7 @@ export function PdfForgeEditor() {
                                 <MessageSquarePlus className="h-5 w-5 text-yellow-500 fill-yellow-300" />
                             )}
 
-                            {isSelected && (
+                            {isSelected && !isEditing &&(
                                 <>
                                   <div className="absolute -inset-0.5 border border-dashed border-blue-500 pointer-events-none" />
                                   <div 
@@ -435,17 +499,7 @@ export function PdfForgeEditor() {
           </main>
         </div>
       </div>
-      {editingText && (
-        <TextEditDialog
-          isOpen={isTextEditorOpen}
-          onOpenChange={setIsTextEditorOpen}
-          textBlock={editingText}
-          onSave={handleTextSave}
-        />
-      )}
       <input type="file" ref={imageInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
     </TooltipProvider>
   );
 }
-
-    
