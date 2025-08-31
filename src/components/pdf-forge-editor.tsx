@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState, useRef, type MouseEvent, useEffect } from 'react';
+import { useState, useRef, type MouseEvent, useEffect, useMemo } from 'react';
 import Image from 'next/image';
 import {
   Highlighter,
@@ -17,7 +17,7 @@ import {
   CaseSensitive,
   Sparkles,
 } from 'lucide-react';
-import type { TextItem } from 'react-pdf/dist/cjs/shared/types';
+import type { TextItem, PDFDocumentProxy } from 'react-pdf/dist/cjs/shared/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -30,7 +30,7 @@ import { replaceText } from '@/ai/flows/replace-text';
 
 pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
-type Tool = 'select' | 'text' | 'image' | 'highlight' | 'underline' | 'comment';
+type Tool = 'select' | 'image' | 'highlight' | 'underline' | 'comment';
 
 interface Block {
   id: string;
@@ -64,6 +64,7 @@ type DragAction = 'move' | 'resize-br' | null;
 
 export function PdfForgeEditor() {
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>();
   const [pageNumber, setPageNumber] = useState<number>(1);
 
@@ -94,16 +95,17 @@ export function PdfForgeEditor() {
     }
   }, [inlineEditingId]);
 
-  const onDocumentLoadSuccess = ({ numPages }: { numPages: number }): void => {
-    setNumPages(numPages);
+  const onDocumentLoadSuccess = (doc: PDFDocumentProxy): void => {
+    setPdfDocument(doc);
+    setNumPages(doc.numPages);
   };
   
   const onTextLayerSuccess = async (textLayer: any) => {
-    if (!viewerRef.current) return;
+    if (!viewerRef.current || !pdfDocument) return;
     const { items } = textLayer;
     const page = textLayer.pageNumber;
     const { width: viewerWidth, height: viewerHeight } = viewerRef.current.getBoundingClientRect();
-    const pdfPage = await pdfFile!.arrayBuffer().then(data => pdfjs.getDocument(data).promise).then(doc => doc.getPage(page));
+    const pdfPage = await pdfDocument.getPage(page);
     const viewport = pdfPage.getViewport({ scale: 1 });
     const scaleX = viewerWidth / viewport.width;
     const scaleY = viewerHeight / viewport.height;
@@ -116,7 +118,7 @@ export function PdfForgeEditor() {
 
         return {
             id: `pdf-text-${page}-${index}`,
-            type: 'text',
+            type: 'text' as const,
             content: item.str,
             x: (tx / viewerWidth) * 100,
             y: (ty / viewerHeight) * 100,
@@ -185,7 +187,7 @@ export function PdfForgeEditor() {
   };
   
   const handleInlineTextSave = (id: string, newContent: string) => {
-    setObjects(prev => prev.map(obj => (obj.id === id ? { ...obj, content: newContent } : obj)));
+    setObjects(prev => prev.map(obj => (obj.id === id && obj.type === 'text' ? { ...obj, content: newContent } : obj)));
     setInlineEditingId(null);
   };
   
@@ -338,7 +340,7 @@ export function PdfForgeEditor() {
         const allText = objects.filter(o => o.type === 'text' && o.page === pageNumber).map(o => (o as TextBlock).content).join(' ');
         const result = await replaceText({ textToReplace: obj.content, context: allText });
         if (result.suggestions && result.suggestions.length > 0) {
-            setObjects(prev => prev.map(o => (o.id === obj.id ? { ...o, content: result.suggestions[0] } : o)));
+            setObjects(prev => prev.map(o => (o.id === obj.id && o.type === 'text' ? { ...o, content: result.suggestions[0] } : o)));
             toast({ title: 'Text Replaced!', description: 'The selected text has been updated.' });
         } else {
             toast({ title: 'No suggestions found', variant: 'destructive' });
@@ -358,7 +360,6 @@ export function PdfForgeEditor() {
   ];
   
   const getCursor = () => {
-    if (activeTool === 'text') return 'text';
     if (['highlight', 'underline', 'image'].includes(activeTool)) return 'crosshair';
     if(inlineEditingId) return 'text';
     return 'default';
