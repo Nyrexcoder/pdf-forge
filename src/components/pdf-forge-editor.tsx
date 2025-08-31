@@ -15,6 +15,8 @@ import {
   UploadCloud,
   Bold,
   Italic,
+  CaseSensitive,
+  Sparkles,
 } from 'lucide-react';
 import type { TextItem } from 'react-pdf/dist/cjs/shared/types';
 import { Button } from '@/components/ui/button';
@@ -25,6 +27,7 @@ import { cn } from '@/lib/utils';
 import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/esm/Page/AnnotationLayer.css';
 import 'react-pdf/dist/esm/Page/TextLayer.css';
+import { replaceText } from '@/ai/flows/replace-text';
 
 pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
@@ -43,6 +46,7 @@ interface TextBlock extends Block {
   type: 'text';
   content: string;
   fontName?: string;
+  fontSize: number;
 }
 
 interface ImageBlock extends Block {
@@ -108,6 +112,8 @@ export function PdfForgeEditor() {
     const extractedTextBlocks: TextBlock[] = items.map((item: TextItem, index: number) => {
         const tx = item.transform[4] * scaleX;
         const ty = item.transform[5] * scaleY;
+        const fontHeight = item.transform[0] * scaleY;
+
 
         return {
             id: `pdf-text-${page}-${index}`,
@@ -119,6 +125,7 @@ export function PdfForgeEditor() {
             height: (item.height * scaleY / viewerHeight) * 100,
             page,
             fontName: item.fontName,
+            fontSize: fontHeight,
         };
     });
     
@@ -315,9 +322,36 @@ export function PdfForgeEditor() {
       document.execCommand(command, false);
   }
 
+  const handleFontSizeChange = (e: MouseEvent<HTMLButtonElement>, obj: TextBlock, delta: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setObjects(prev => prev.map(o => {
+        if (o.id === obj.id && o.type === 'text') {
+            return { ...o, fontSize: o.fontSize + delta };
+        }
+        return o;
+    }));
+  }
+
+  const handleReplaceText = async (obj: TextBlock) => {
+    toast({ title: 'AI is thinking...', description: 'Generating text suggestions.' });
+    try {
+        const allText = objects.filter(o => o.type === 'text' && o.page === pageNumber).map(o => (o as TextBlock).content).join(' ');
+        const result = await replaceText({ textToReplace: obj.content, context: allText });
+        if (result.suggestions && result.suggestions.length > 0) {
+            setObjects(prev => prev.map(o => (o.id === obj.id ? { ...o, content: result.suggestions[0] } : o)));
+            toast({ title: 'Text Replaced!', description: 'The selected text has been updated.' });
+        } else {
+            toast({ title: 'No suggestions found', variant: 'destructive' });
+        }
+    } catch (error) {
+        console.error(error);
+        toast({ title: 'Error replacing text', description: 'An unexpected error occurred.', variant: 'destructive' });
+    }
+  }
+
   const tools: { id: Tool; icon: React.ElementType; name: string }[] = [
     { id: 'select', icon: MousePointer2, name: 'Select' },
-    { id: 'text', icon: Type, name: 'Add Text' },
     { id: 'image', icon: ImageIcon, name: 'Add Image' },
     { id: 'highlight', icon: Highlighter, name: 'Highlight' },
     { id: 'underline', icon: Underline, name: 'Underline' },
@@ -411,63 +445,18 @@ export function PdfForgeEditor() {
                 {visibleObjects.map(obj => {
                     const isSelected = obj.id === selectedObjectId && activeTool === 'select';
                     const isEditing = obj.id === inlineEditingId;
-                    const style = {
-                        left: `${obj.x}%`,
-                        top: `${obj.y}%`,
-                        width: `${obj.width}%`,
-                        height: `${obj.height}%`,
-                        fontFamily: obj.type === 'text' ? obj.fontName : undefined,
-                    };
                     
-                    const isPdfText = obj.id.startsWith('pdf-text-');
-
-                    return (
-                        <div
-                            key={obj.id}
-                            data-object-id={obj.id}
-                            className={cn('absolute', 
-                              { 'cursor-move': activeTool === 'select' && !isPdfText && !isEditing},
-                              { 'cursor-text': isEditing || (isPdfText && !isEditing) },
-                            )}
-                            style={style}
-                            onMouseDown={(e) => handleObjectMouseDown(e, obj)}
-                        >
-                            {obj.type === 'text' && (
-                                <div
-                                    ref={isEditing ? editingDivRef : null}
-                                    contentEditable={isEditing || isPdfText}
-                                    suppressContentEditableWarning={true}
-                                    className={cn("w-full h-full p-1 box-border inline-editor", {
-                                        "outline-none focus:ring-2 focus:ring-primary": isEditing,
-                                    })}
-                                    dangerouslySetInnerHTML={{ __html: obj.content }}
-                                    onBlur={(e) => {
-                                        if (isPdfText || isEditing) {
-                                            handleInlineTextSave(obj.id, e.currentTarget.innerHTML);
-                                        }
-                                    }}
-                                />
-                            )}
-
-                            {isEditing && obj.type === 'text' && (
-                                <div className="absolute -top-10 left-0 bg-background border rounded-md shadow-lg flex items-center p-1 z-10">
-                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFormat(e, 'bold')}><Bold className="h-4 w-4" /></Button>
-                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFormat(e, 'italic')}><Italic className="h-4 w-4" /></Button>
-                                    <div className="w-px h-5 bg-border mx-1"></div>
-                                    <Button 
-                                        variant="ghost" 
-                                        size="sm" 
-                                        onMouseDown={(e) => {
-                                            e.preventDefault();
-                                            handleInlineTextSave(obj.id, editingDivRef.current!.innerHTML);
-                                        }}
-                                    >
-                                      Apply
-                                    </Button>
-                                </div>
-                            )}
-
-                            {obj.type === 'image' && (
+                    if (obj.type !== 'text') {
+                      // Non-text object rendering
+                      const style = {
+                          left: `${obj.x}%`,
+                          top: `${obj.y}%`,
+                          width: `${obj.width}%`,
+                          height: `${obj.height}%`,
+                      };
+                      return (
+                        <div key={obj.id} data-object-id={obj.id} className="absolute" style={style} onMouseDown={(e) => handleObjectMouseDown(e, obj)}>
+                           {obj.type === 'image' && (
                                 <Image src={obj.src} alt="PDF Image" layout="fill" objectFit="cover" data-ai-hint="user image" />
                             )}
                             {obj.type === 'highlight' && (
@@ -480,12 +469,95 @@ export function PdfForgeEditor() {
                                 <MessageSquarePlus className="h-5 w-5 text-yellow-500 fill-yellow-300" />
                             )}
 
-                            {isSelected && !isEditing &&(
+                            {isSelected && (
                                 <>
                                   <div className="absolute -inset-0.5 border border-dashed border-blue-500 pointer-events-none" />
                                   <div 
                                       className="absolute -right-1 -bottom-1 w-3 h-3 bg-white border border-blue-500 rounded-full cursor-se-resize"
                                       onMouseDown={(e) => handleObjectMouseDown(e, obj, 'resize-br')}
+                                  />
+                                </>
+                            )}
+                        </div>
+                      )
+                    }
+
+                    // Text object rendering
+                    const textObj = obj as TextBlock;
+                    const style = {
+                        left: `${textObj.x}%`,
+                        top: `${textObj.y}%`,
+                        width: `${textObj.width}%`,
+                        height: `${textObj.height}%`,
+                        fontFamily: textObj.fontName,
+                        fontSize: `${textObj.fontSize}px`,
+                        lineHeight: 1.1,
+                    };
+                    
+                    const isPdfText = textObj.id.startsWith('pdf-text-');
+
+                    return (
+                        <div
+                            key={textObj.id}
+                            data-object-id={textObj.id}
+                            className={cn('absolute', 
+                              { 'cursor-move': activeTool === 'select' && !isPdfText && !isEditing},
+                              { 'cursor-text': isEditing || (isPdfText && !isEditing) },
+                            )}
+                            style={style}
+                            onMouseDown={(e) => handleObjectMouseDown(e, textObj)}
+                        >
+                          <div
+                              ref={isEditing ? editingDivRef : null}
+                              contentEditable={isEditing || isPdfText}
+                              suppressContentEditableWarning={true}
+                              className={cn("w-full h-full box-border inline-editor", {
+                                  "outline-none focus:ring-1 focus:ring-primary p-[1px]": isEditing,
+                              })}
+                              dangerouslySetInnerHTML={{ __html: textObj.content }}
+                              onBlur={(e) => {
+                                  if (isPdfText || isEditing) {
+                                      handleInlineTextSave(textObj.id, e.currentTarget.innerHTML);
+                                  }
+                              }}
+                          />
+
+                            {isEditing && (
+                                <div className="absolute -top-10 left-0 bg-background border rounded-md shadow-lg flex items-center p-1 z-10"
+                                    onClick={e => e.stopPropagation()} 
+                                    onMouseDown={e => e.stopPropagation()}
+                                >
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFormat(e, 'bold')}><Bold className="h-4 w-4" /></Button>
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFormat(e, 'italic')}><Italic className="h-4 w-4" /></Button>
+                                    <div className="w-px h-5 bg-border mx-1"></div>
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFontSizeChange(e, textObj, -1)}>
+                                        <CaseSensitive className="h-4 w-4" style={{transform: 'scaleY(0.8)'}} />
+                                    </Button>
+                                    <span className='text-sm px-1'>{Math.round(textObj.fontSize)}</span>
+                                    <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => handleFontSizeChange(e, textObj, 1)}>
+                                        <CaseSensitive className="h-4 w-4" />
+                                    </Button>
+                                    <div className="w-px h-5 bg-border mx-1"></div>
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <Button variant="ghost" size="icon" className="h-8 w-8" onMouseDown={(e) => {e.preventDefault(); handleReplaceText(textObj); }}>
+                                                <Sparkles className="h-4 w-4" />
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                            <p>Replace with AI</p>
+                                        </TooltipContent>
+                                    </Tooltip>
+
+                                </div>
+                            )}
+
+                            {isSelected && !isEditing &&(
+                                <>
+                                  <div className="absolute -inset-0.5 border border-dashed border-blue-500 pointer-events-none" />
+                                  <div 
+                                      className="absolute -right-1 -bottom-1 w-3 h-3 bg-white border border-blue-500 rounded-full cursor-se-resize"
+                                      onMouseDown={(e) => handleObjectMouseDown(e, textObj, 'resize-br')}
                                   />
                                 </>
                             )}
