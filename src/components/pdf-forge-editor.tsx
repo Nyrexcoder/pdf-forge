@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useState, useRef, type MouseEvent, useEffect, useMemo } from 'react';
@@ -64,7 +63,7 @@ type DragAction = 'move' | 'resize-br' | null;
 
 export function PdfForgeEditor() {
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
+  
   const [numPages, setNumPages] = useState<number>();
   const [pageNumber, setPageNumber] = useState<number>(1);
 
@@ -81,6 +80,11 @@ export function PdfForgeEditor() {
   const viewerRef = useRef<HTMLDivElement>(null);
   const editingDivRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
+
+  const pdfDocument = useMemo(() => {
+    if (!pdfFile) return null;
+    return pdfjs.getDocument(URL.createObjectURL(pdfFile)).promise;
+  }, [pdfFile]);
   
   useEffect(() => {
     if (inlineEditingId && editingDivRef.current) {
@@ -96,7 +100,6 @@ export function PdfForgeEditor() {
   }, [inlineEditingId]);
 
   const onDocumentLoadSuccess = (doc: PDFDocumentProxy): void => {
-    setPdfDocument(doc);
     setNumPages(doc.numPages);
   };
   
@@ -105,7 +108,7 @@ export function PdfForgeEditor() {
     const { items } = textLayer;
     const page = textLayer.pageNumber;
     const { width: viewerWidth, height: viewerHeight } = viewerRef.current.getBoundingClientRect();
-    const pdfPage = await pdfDocument.getPage(page);
+    const pdfPage = await pdfDocument.then(doc => doc.getPage(page));
     const viewport = pdfPage.getViewport({ scale: 1 });
     const scaleX = viewerWidth / viewport.width;
     const scaleY = viewerHeight / viewport.height;
@@ -289,16 +292,16 @@ export function PdfForgeEditor() {
     e.stopPropagation();
 
     const isPdfText = obj.id.startsWith('pdf-text-');
-    if(isPdfText) {
+    if (isPdfText) {
       if (inlineEditingId !== obj.id) {
-          if (inlineEditingId) {
-            const editor = viewerRef.current?.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
-            if(editor) {
-                handleInlineTextSave(inlineEditingId, editor.innerHTML);
-            }
+        if (inlineEditingId) {
+          const editor = viewerRef.current?.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
+          if (editor) {
+            handleInlineTextSave(inlineEditingId, editor.innerHTML);
           }
-          setInlineEditingId(obj.id);
-          setSelectedObjectId(obj.id);
+        }
+        setInlineEditingId(obj.id);
+        setSelectedObjectId(obj.id);
       }
       return;
     }
@@ -502,21 +505,21 @@ export function PdfForgeEditor() {
                             data-object-id={textObj.id}
                             className={cn('absolute', 
                               { 'cursor-move': activeTool === 'select' && !isPdfText && !isEditing},
-                              { 'cursor-text': isEditing || (isPdfText && !isEditing) },
+                              { 'cursor-text': isEditing || (isPdfText && activeTool === 'select') },
                             )}
                             style={style}
                             onMouseDown={(e) => handleObjectMouseDown(e, textObj)}
                         >
                           <div
                               ref={isEditing ? editingDivRef : null}
-                              contentEditable={isEditing || isPdfText}
+                              contentEditable={isEditing}
                               suppressContentEditableWarning={true}
                               className={cn("w-full h-full box-border inline-editor", {
                                   "outline-none focus:ring-1 focus:ring-primary p-[1px]": isEditing,
                               })}
                               dangerouslySetInnerHTML={{ __html: textObj.content }}
                               onBlur={(e) => {
-                                  if (isPdfText || isEditing) {
+                                  if (isEditing) {
                                       handleInlineTextSave(textObj.id, e.currentTarget.innerHTML);
                                   }
                               }}
