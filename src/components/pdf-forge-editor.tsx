@@ -279,6 +279,22 @@ export function PdfForgeEditor() {
   
   const handleObjectMouseDown = (e: MouseEvent<HTMLDivElement>, obj: EditorObject, action: DragAction = 'move') => {
     e.stopPropagation();
+
+    const isPdfText = obj.id.startsWith('pdf-text-');
+    if(isPdfText) {
+      if (inlineEditingId !== obj.id) {
+          if (inlineEditingId) {
+            const editor = viewerRef.current?.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
+            if(editor) {
+                handleInlineTextSave(inlineEditingId, editor.innerHTML);
+            }
+          }
+          setInlineEditingId(obj.id);
+          setSelectedObjectId(obj.id);
+      }
+      return;
+    }
+
     if (activeTool !== 'select') return;
     
     setSelectedObjectId(obj.id);
@@ -290,14 +306,6 @@ export function PdfForgeEditor() {
     }
     setDragAction(action);
     setDragStart({ x: e.clientX, y: e.clientY });
-  };
-  
-  const handleObjectDoubleClick = (e: MouseEvent<HTMLDivElement>, obj: EditorObject) => {
-    e.stopPropagation();
-    if (obj.type === 'text') {
-        setSelectedObjectId(obj.id);
-        setInlineEditingId(obj.id);
-    }
   };
   
   const handleFormat = (e: MouseEvent<HTMLButtonElement>, command: string) => {
@@ -319,7 +327,7 @@ export function PdfForgeEditor() {
   const getCursor = () => {
     if (activeTool === 'text') return 'text';
     if (['highlight', 'underline', 'image'].includes(activeTool)) return 'crosshair';
-    if(inlineEditingId) return 'default';
+    if(inlineEditingId) return 'text';
     return 'default';
   };
   
@@ -419,23 +427,25 @@ export function PdfForgeEditor() {
                             data-object-id={obj.id}
                             className={cn('absolute', 
                               { 'cursor-move': activeTool === 'select' && !isPdfText && !isEditing},
-                              { 'cursor-default': isEditing },
-                              { 'cursor-text': isPdfText && !isEditing }
+                              { 'cursor-text': isEditing || (isPdfText && !isEditing) },
                             )}
                             style={style}
-                            onMouseDown={(e) => !isPdfText && !isEditing && handleObjectMouseDown(e, obj)}
-                            onDoubleClick={(e) => handleObjectDoubleClick(e, obj)}
+                            onMouseDown={(e) => handleObjectMouseDown(e, obj)}
                         >
                             {obj.type === 'text' && (
                                 <div
                                     ref={isEditing ? editingDivRef : null}
-                                    contentEditable={isEditing}
+                                    contentEditable={isEditing || isPdfText}
                                     suppressContentEditableWarning={true}
                                     className={cn("w-full h-full p-1 box-border inline-editor", {
                                         "outline-none focus:ring-2 focus:ring-primary": isEditing,
                                     })}
                                     dangerouslySetInnerHTML={{ __html: obj.content }}
-                                    onBlur={(e) => handleInlineTextSave(obj.id, e.currentTarget.innerHTML)}
+                                    onBlur={(e) => {
+                                        if (isPdfText || isEditing) {
+                                            handleInlineTextSave(obj.id, e.currentTarget.innerHTML);
+                                        }
+                                    }}
                                 />
                             )}
 
