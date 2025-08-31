@@ -57,3 +57,8 @@
     @apply bg-background text-foreground;
   }
 }
+
+.textLayer span:hover {
+  background-color: hsla(var(--primary) / 0.2);
+  cursor: pointer;
+}
