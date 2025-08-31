@@ -84,7 +84,6 @@ export function PdfForgeEditor() {
 
   const pdfDocument = useMemo(() => {
     if (!pdfFile) return null;
-    // Using an immediately-invoked async function to get the promise
     return pdfjs.getDocument(URL.createObjectURL(pdfFile)).promise;
   }, [pdfFile]);
   
@@ -110,7 +109,6 @@ export function PdfForgeEditor() {
     const page = textLayer.pageNumber;
     const { width: viewerWidth, height: viewerHeight } = viewerRef.current.getBoundingClientRect();
     
-    // The viewport needs to be fetched from the loaded PDF document promise.
     const pdfPage = await pdfDocument.then(doc => doc.getPage(page));
     const viewport = pdfPage.getViewport({ scale: 1 });
     const scaleX = viewerWidth / viewport.width;
@@ -583,5 +581,3 @@ export function PdfForgeEditor() {
     </TooltipProvider>
   );
 }
-
-    
