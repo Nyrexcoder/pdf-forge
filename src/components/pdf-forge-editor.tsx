@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useState, useRef, useMemo } from 'react';
@@ -90,75 +91,81 @@ export function PdfForgeEditor() {
   const renderEditsForPage = (page: number) => {
     if (!viewerRef.current) return null;
 
-    return edits
-      .filter((edit) => edit.page === page)
-      .map((edit, index) => {
-        const style: React.CSSProperties = {
-          position: 'absolute',
-          left: `${edit.position.x}px`,
-          top: `${edit.position.y}px`,
-          width: edit.size ? `${edit.size.width}px` : undefined,
-          height: edit.size ? `${edit.size.height}px` : undefined,
-        };
+    const pageEdits = edits.filter((edit) => 'page' in edit && edit.page === page);
+    const globalEdits = edits.filter((edit) => 'page' in edit && edit.page === 'global');
 
-        switch (edit.type) {
-          case 'replaceText':
+    return [...pageEdits, ...globalEdits].map((edit, index) => {
+      if (!('position' in edit) || !edit.position) {
+        // Handle global edits like findAndReplace which don't have a position.
+        // We could show a summary of these edits somewhere else on the UI.
+        return null;
+      }
+      const style: React.CSSProperties = {
+        position: 'absolute',
+        left: `${edit.position.x}px`,
+        top: `${edit.position.y}px`,
+        width: edit.size ? `${edit.size.width}px` : undefined,
+        height: edit.size ? `${edit.size.height}px` : undefined,
+      };
+
+      switch (edit.type) {
+        case 'replaceText':
+          return (
+            <div key={index} style={style} className="bg-blue-200 p-1 rounded">
+              <p className="text-xs text-blue-800">REPLACE WITH:</p>
+              <p className="text-sm font-bold">{edit.newContent}</p>
+            </div>
+          );
+        case 'addImage':
+          return (
+            <div key={index} style={style} className="border-2 border-dashed border-green-500">
+              <Image src={edit.imageUrl} alt="New Image" layout="fill" objectFit="contain" data-ai-hint="placeholder image" />
+            </div>
+          );
+        case 'addShape':
+          return (
+            <div
+              key={index}
+              style={{
+                ...style,
+                backgroundColor: edit.shape === 'rectangle' && edit.color ? edit.color : 'transparent',
+                border: `2px solid ${edit.color || 'red'}`,
+                borderRadius: edit.shape === 'ellipse' ? '50%' : '0',
+              }}
+            />
+          );
+        case 'whiteout':
+          return <div key={index} style={{ ...style, backgroundColor: 'white' }} />;
+        case 'addLink':
+          return (
+            <div key={index} style={style} className="p-1 bg-gray-200 rounded">
+              <a href={edit.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
+                Link to: {edit.targetText}
+              </a>
+            </div>
+          );
+        case 'highlight':
+          return <div key={index} style={{ ...style, backgroundColor: 'yellow', opacity: 0.5 }} />;
+        case 'addFormField':
+          if (edit.fieldType === 'checkbox') {
             return (
-              <div key={index} style={style} className="bg-blue-200 p-1 rounded">
-                <p className="text-xs text-blue-800">REPLACE WITH:</p>
-                <p className="text-sm font-bold">{edit.newContent}</p>
+              <div key={index} style={style} className="flex items-center gap-2">
+                <input type="checkbox" className="h-4 w-4" />
+                <label className="text-sm">{edit.label}</label>
               </div>
             );
-          case 'addImage':
-            return (
-              <div key={index} style={style} className="border-2 border-dashed border-green-500">
-                <Image src={edit.imageUrl} alt="New Image" layout="fill" objectFit="contain" data-ai-hint="placeholder image"/>
-              </div>
-            );
-          case 'addShape':
-            return (
-              <div
-                key={index}
-                style={{
-                  ...style,
-                  backgroundColor: edit.shape === 'rectangle' && edit.color ? edit.color : 'transparent',
-                  border: `2px solid ${edit.color || 'red'}`,
-                  borderRadius: edit.shape === 'ellipse' ? '50%' : '0',
-                }}
-              />
-            );
-          case 'whiteout':
-            return <div key={index} style={{ ...style, backgroundColor: 'white' }} />;
-          case 'addLink':
-            return (
-              <div key={index} style={style} className="p-1 bg-gray-200 rounded">
-                 <a href={edit.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
-                    Link to: {edit.targetText}
-                </a>
-              </div>
-            );
-          case 'highlight':
-            return <div key={index} style={{ ...style, backgroundColor: 'yellow', opacity: 0.5 }} />;
-          case 'addFormField':
-            if (edit.fieldType === 'checkbox') {
-              return (
-                <div key={index} style={style} className="flex items-center gap-2">
-                  <input type="checkbox" className="h-4 w-4" />
-                  <label className="text-sm">{edit.label}</label>
-                </div>
-              );
-            }
-            return null; // Other form fields not implemented in this preview
-          case 'addSignature':
-            return (
-                <div key={index} style={style} className="p-1 border border-dashed border-black">
-                    <p style={{fontFamily: 'cursive', fontSize: '24px'}}>{edit.signatureText}</p>
-                </div>
-            );
-          default:
-            return null;
-        }
-      });
+          }
+          return null; // Other form fields not implemented in this preview
+        case 'addSignature':
+          return (
+            <div key={index} style={style} className="p-1 border border-dashed border-black">
+              <p style={{ fontFamily: 'cursive', fontSize: '24px' }}>{edit.signatureText}</p>
+            </div>
+          );
+        default:
+          return null;
+      }
+    });
   };
 
   if (!pdfFile) {
@@ -257,3 +264,5 @@ export function PdfForgeEditor() {
     </div>
   );
 }
+
+    
