@@ -1,6 +1,7 @@
+
 'use client';
 
-import { useState, useRef, type MouseEvent, useEffect } from 'react';
+import { useState, useRef, type MouseEvent } from 'react';
 import Image from 'next/image';
 import {
   Highlighter,
@@ -13,6 +14,7 @@ import {
   Underline,
   UploadCloud,
 } from 'lucide-react';
+import type { TextItem } from 'react-pdf/dist/cjs/shared/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -39,6 +41,7 @@ interface Block {
 interface TextBlock extends Block {
   type: 'text';
   content: string;
+  fontName?: string;
 }
 
 interface ImageBlock extends Block {
@@ -77,6 +80,39 @@ export function PdfForgeEditor() {
   
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }): void => {
     setNumPages(numPages);
+  };
+  
+  const onTextLayerSuccess = async (textLayer: any) => {
+    if (!viewerRef.current) return;
+    const { items } = textLayer;
+    const page = textLayer.pageNumber;
+    const { width: viewerWidth, height: viewerHeight } = viewerRef.current.getBoundingClientRect();
+    const pdfPage = await pdfFile!.arrayBuffer().then(data => pdfjs.getDocument(data).promise).then(doc => doc.getPage(page));
+    const viewport = pdfPage.getViewport({ scale: 1 });
+    const scaleX = viewerWidth / viewport.width;
+    const scaleY = viewerHeight / viewport.height;
+    
+    const extractedTextBlocks: TextBlock[] = items.map((item: TextItem, index: number) => {
+        const tx = item.transform[4] * scaleX;
+        const ty = item.transform[5] * scaleY;
+
+        return {
+            id: `pdf-text-${page}-${index}`,
+            type: 'text',
+            content: item.str,
+            x: (tx / viewerWidth) * 100,
+            y: (ty / viewerHeight) * 100,
+            width: (item.width * scaleX / viewerWidth) * 100,
+            height: (item.height * scaleY / viewerHeight) * 100,
+            page,
+            fontName: item.fontName,
+        };
+    });
+    
+    setObjects(prev => {
+        const otherObjects = prev.filter(obj => obj.page !== page || !obj.id.startsWith('pdf-text-'));
+        return [...otherObjects, ...extractedTextBlocks];
+    });
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -327,7 +363,13 @@ export function PdfForgeEditor() {
                 style={{ cursor: getCursor() }}
                 >
                 <Document file={pdfFile} onLoadSuccess={onDocumentLoadSuccess}>
-                    <Page pageNumber={pageNumber} width={800} />
+                    <Page 
+                      pageNumber={pageNumber} 
+                      width={800} 
+                      renderTextLayer={true}
+                      onGetTextSuccess={onTextLayerSuccess}
+                      className="!bg-transparent"
+                    />
                 </Document>
                 
                 {visibleObjects.map(obj => {
@@ -337,14 +379,20 @@ export function PdfForgeEditor() {
                         top: `${obj.y}%`,
                         width: `${obj.width}%`,
                         height: `${obj.height}%`,
+                        fontFamily: obj.type === 'text' ? obj.fontName : undefined,
                     };
+                    
+                    const isPdfText = obj.id.startsWith('pdf-text-');
 
                     return (
                         <div
                             key={obj.id}
-                            className={cn('absolute', { 'cursor-move': activeTool === 'select' })}
+                            className={cn('absolute', 
+                              { 'cursor-move': activeTool === 'select' && !isPdfText },
+                              { 'cursor-text': isPdfText }
+                            )}
                             style={style}
-                            onMouseDown={(e) => handleObjectMouseDown(e, obj)}
+                            onMouseDown={(e) => !isPdfText && handleObjectMouseDown(e, obj)}
                             onDoubleClick={(e) => handleObjectDoubleClick(e, obj)}
                         >
                             {obj.type === 'text' && (
@@ -399,3 +447,5 @@ export function PdfForgeEditor() {
     </TooltipProvider>
   );
 }
+
+    
