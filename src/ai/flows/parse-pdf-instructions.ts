@@ -27,21 +27,21 @@ const SizeSchema = z.object({
 
 const EditOperationSchema = z.discriminatedUnion('type', [
   z.object({
-    type: z.literal('replaceText'),
+    type: z.enum(['replaceText']),
     page: z.number().describe('The page number to apply the edit to.'),
     targetText: z.string().describe('The text to be replaced.'),
     newContent: z.string().describe('The new text content.'),
     position: PositionSchema.optional().describe('Approximate position for visual aid.'),
   }),
   z.object({
-    type: z.literal('addImage'),
+    type: z.enum(['addImage']),
     page: z.number().describe('The page number to add the image to.'),
     imageUrl: z.string().url().describe('The URL of the image to add.'),
     position: PositionSchema.describe('The position to place the image.'),
     size: SizeSchema.describe('The desired size of the image.'),
   }),
   z.object({
-    type: z.literal('addShape'),
+    type: z.enum(['addShape']),
     page: z.number().describe('The page number to add the shape to.'),
     shape: z.enum(['rectangle', 'ellipse']).describe('The type of shape to add.'),
     position: PositionSchema.describe('The position to place the shape.'),
@@ -50,27 +50,27 @@ const EditOperationSchema = z.discriminatedUnion('type', [
     borderOnly: z.boolean().optional().describe('Whether to draw only the border of the shape.'),
   }),
   z.object({
-    type: z.literal('whiteout'),
+    type: z.enum(['whiteout']),
     page: z.number().describe('The page number to apply the whiteout to.'),
     position: PositionSchema.describe('The top-left corner of the area to whiteout.'),
     size: SizeSchema.describe('The size of the area to whiteout.'),
   }),
   z.object({
-    type: z.literal('addLink'),
+    type: z.enum(['addLink']),
     page: z.number().describe('The page number to add the link to.'),
     targetText: z.string().describe('The text to turn into a hyperlink.'),
     url: z.string().url().describe('The target URL.'),
     position: PositionSchema.optional().describe('Approximate position for visual aid.'),
   }),
   z.object({
-    type: z.literal('highlight'),
+    type: z.enum(['highlight']),
     page: z.number().describe('The page number to apply the highlight to.'),
     targetText: z.string().describe('The text to highlight.'),
     position: PositionSchema.optional().describe('Approximate position for visual aid.'),
     size: SizeSchema.optional().describe('Approximate size for visual aid.'),
   }),
   z.object({
-    type: z.literal('addFormField'),
+    type: z.enum(['addFormField']),
     page: z.number().describe('The page number to add the form field to.'),
     fieldType: z.enum(['text', 'checkbox', 'dropdown', 'signature']).describe('The type of form field.'),
     position: PositionSchema.describe('The position to place the form field.'),
@@ -78,18 +78,18 @@ const EditOperationSchema = z.discriminatedUnion('type', [
     name: z.string().optional().describe('The name of the form field.'),
   }),
    z.object({
-    type: z.literal('addSignature'),
+    type: z.enum(['addSignature']),
     page: z.number().describe('The page number to add the signature to.'),
     position: PositionSchema.describe('The position to place the signature.'),
     signatureStyle: z.enum(['typed', 'drawn']).describe('The style of the signature.'),
     signatureText: z.string().optional().describe('The text for a typed signature.'),
   }),
   z.object({
-    type: z.literal('findAndReplace'),
+    type: z.enum(['findAndReplace']),
     find: z.string().describe('The text to find throughout the document.'),
     replace: z.string().describe('The text to replace it with.'),
     caseSensitive: z.boolean().optional().describe('Whether the search is case-sensitive.'),
-    page: z.literal('global').describe('This operation applies to all pages.'),
+    page: z.enum(['global']).describe('This operation applies to all pages.'),
   }),
 ]);
 export type EditOperation = z.infer<typeof EditOperationSchema>;
