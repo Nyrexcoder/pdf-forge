@@ -1,3 +1,4 @@
+
 import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
@@ -5,6 +6,20 @@ import 'react-pdf/dist/esm/Page/AnnotationLayer.css';
 import 'react-pdf/dist/esm/Page/TextLayer.css';
 import { Toaster } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
+
+// Polyfill for Promise.withResolvers
+if (typeof Promise.withResolvers !== 'function') {
+  Promise.withResolvers = function withResolvers<T>() {
+    let resolve: (value: T | PromiseLike<T>) => void;
+    let reject: (reason?: any) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    // @ts-ignore
+    return { promise, resolve, reject };
+  };
+}
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-sans' });
 
