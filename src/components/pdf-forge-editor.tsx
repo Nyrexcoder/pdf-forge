@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, type MouseEvent } from 'react';
+import { useState, useRef, type MouseEvent, useEffect } from 'react';
 import Image from 'next/image';
 import {
   Highlighter,
@@ -25,7 +25,6 @@ import 'react-pdf/dist/esm/Page/TextLayer.css';
 
 pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
-
 type Tool = 'select' | 'text' | 'image' | 'highlight' | 'underline' | 'comment';
 
 interface Block {
@@ -34,6 +33,7 @@ interface Block {
   y: number;
   width: number;
   height: number;
+  page: number;
 }
 
 interface TextBlock extends Block {
@@ -51,54 +51,70 @@ interface Annotation extends Block {
   content?: string; // for comments
 }
 
-type EditorObject = TextBlock | ImageBlock;
+type EditorObject = TextBlock | ImageBlock | Annotation;
 
-const initialTextBlocks: TextBlock[] = [];
-
-const initialImageBlocks: ImageBlock[] = [];
+type DragAction = 'move' | 'resize-br' | null;
 
 export function PdfForgeEditor() {
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [activeTool, setActiveTool] = useState<Tool>('select');
-  const [textBlocks, setTextBlocks] = useState<TextBlock[]>(initialTextBlocks);
-  const [imageBlocks, setImageBlocks] = useState<ImageBlock[]>(initialImageBlocks);
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [isTextEditorOpen, setIsTextEditorOpen] = useState(false);
-  const [editingText, setEditingText] = useState<TextBlock | null>(null);
   const [numPages, setNumPages] = useState<number>();
   const [pageNumber, setPageNumber] = useState<number>(1);
 
+  const [activeTool, setActiveTool] = useState<Tool>('select');
+  const [objects, setObjects] = useState<EditorObject[]>([]);
+  
+  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [dragAction, setDragAction] = useState<DragAction>(null);
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  
+  const [isTextEditorOpen, setIsTextEditorOpen] = useState(false);
+  const [editingText, setEditingText] = useState<TextBlock | null>(null);
+
   const imageInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
+  
+  const onDocumentLoadSuccess = ({ numPages }: { numPages: number }): void => {
+    setNumPages(numPages);
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       setPdfFile(file);
+      setObjects([]);
+      setPageNumber(1);
     }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && dragStart && viewerRef.current) {
+      const reader = new FileReader();
+      const viewerRect = viewerRef.current.getBoundingClientRect();
+      const x = ((dragStart.x - viewerRect.left) / viewerRect.width) * 100;
+      const y = ((dragStart.y - viewerRect.top) / viewerRect.height) * 100;
+      
+      reader.onloadend = () => {
+        const newImage: ImageBlock = {
+          id: `image-${Date.now()}`,
+          type: 'image',
+          x,
+          y,
+          width: 20, // default width
+          height: 15, // default height
+          src: reader.result as string,
+          page: pageNumber,
+        };
+        setObjects(prev => [...prev, newImage]);
+      };
+      reader.readAsDataURL(file);
+      setDragStart(null);
+    }
+    e.target.value = ''; // Reset input
   };
   
-  const handleImageReplace = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && editingImageId) {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-            setImageBlocks(prev => prev.map(img => img.id === editingImageId ? {...img, src: reader.result as string} : img));
-        };
-        reader.readAsDataURL(file);
-        setEditingImageId(null);
-    }
-  };
-
-  const [editingImageId, setEditingImageId] = useState<string | null>(null);
-
-  const openImagePicker = (imageId: string) => {
-    setEditingImageId(imageId);
-    imageInputRef.current?.click();
-  };
-
-
   const handleSave = () => {
     toast({
       title: 'Document Saved',
@@ -113,49 +129,137 @@ export function PdfForgeEditor() {
     });
   };
   
-  const handleTextClick = (block: TextBlock) => {
-    if (activeTool === 'text' || activeTool === 'select') {
-      setEditingText(block);
-      setIsTextEditorOpen(true);
+  const handleTextSave = (updatedBlock: TextBlock) => {
+    setObjects(prev => prev.map(obj => obj.id === updatedBlock.id ? updatedBlock : obj));
+    setEditingText(null);
+  };
+  
+  const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    if (!viewerRef.current) return;
+    const viewerRect = viewerRef.current.getBoundingClientRect();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    setDragStart({ x: startX, y: startY });
+
+    // Click on canvas, not on an object
+    if (e.target === viewerRef.current || (e.target as HTMLElement).closest('.react-pdf__Page')) {
+      setSelectedObjectId(null);
+
+      // For tools that create objects on drag
+      if (['highlight', 'underline'].includes(activeTool)) {
+        setDragAction('resize-br'); // Use resize action for creation
+      }
     }
   };
-  
-  const handleTextSave = (updatedBlock: TextBlock) => {
-    setTextBlocks(prev => prev.map(b => b.id === updatedBlock.id ? updatedBlock : b));
+
+  const handleMouseMove = (e: MouseEvent<HTMLDivElement>) => {
+    if (!dragAction || !dragStart || !viewerRef.current || !selectedObjectId) return;
+
+    const viewerRect = viewerRef.current.getBoundingClientRect();
+    const dx = ((e.clientX - dragStart.x) / viewerRect.width) * 100;
+    const dy = ((e.clientY - dragStart.y) / viewerRect.height) * 100;
+    
+    setObjects(prevObjs =>
+      prevObjs.map(obj => {
+        if (obj.id !== selectedObjectId) return obj;
+
+        const newObj = { ...obj };
+        if (dragAction === 'move') {
+          newObj.x += dx;
+          newObj.y += dy;
+        } else if (dragAction === 'resize-br') {
+          newObj.width += dx;
+          newObj.height += dy;
+        }
+        return newObj;
+      })
+    );
+
+    setDragStart({ x: e.clientX, y: e.clientY });
   };
   
-  const handleViewerClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (activeTool !== 'comment') return;
-    
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
+  const handleMouseUp = (e: MouseEvent<HTMLDivElement>) => {
+    if (!viewerRef.current) return;
+    const viewerRect = viewerRef.current.getBoundingClientRect();
+    const x = ((e.clientX - viewerRect.left) / viewerRect.width) * 100;
+    const y = ((e.clientY - viewerRect.top) / viewerRect.height) * 100;
 
-    const newComment: Annotation = {
-      id: `comment-${Date.now()}`,
-      x,
-      y,
-      width: 3,
-      height: 4,
-      type: 'comment',
-      content: 'New comment'
-    };
-    setAnnotations(prev => [...prev, newComment]);
+    // Handle creation of new objects
+    if (!selectedObjectId && dragStart) {
+        const endX = e.clientX;
+        const endY = e.clientY;
+        const startXPercent = ((dragStart.x - viewerRect.left) / viewerRect.width) * 100;
+        const startYPercent = ((dragStart.y - viewerRect.top) / viewerRect.height) * 100;
+        const width = ((endX - dragStart.x) / viewerRect.width) * 100;
+        const height = ((endY - dragStart.y) / viewerRect.height) * 100;
+      
+        if (Math.abs(width) < 1 && Math.abs(height) < 1) { // It's a click
+            if (activeTool === 'text') {
+                const newText: TextBlock = { id: `text-${Date.now()}`, type: 'text', content: 'New Text', x, y, width: 20, height: 5, page: pageNumber };
+                setObjects(prev => [...prev, newText]);
+                setEditingText(newText);
+                setIsTextEditorOpen(true);
+            } else if (activeTool === 'image') {
+                imageInputRef.current?.click();
+            } else if (activeTool === 'comment') {
+                const newComment: Annotation = { id: `comment-${Date.now()}`, type: 'comment', content: 'New comment', x, y, width: 3, height: 4, page: pageNumber };
+                setObjects(prev => [...prev, newComment]);
+            }
+        } else { // It's a drag
+            if (activeTool === 'highlight' || activeTool === 'underline') {
+                const newAnnotation: Annotation = {
+                    id: `${activeTool}-${Date.now()}`,
+                    type: activeTool,
+                    x: Math.min(startXPercent, x),
+                    y: Math.min(startYPercent, y),
+                    width: Math.abs(width),
+                    height: Math.abs(height),
+                    page: pageNumber,
+                };
+                setObjects(prev => [...prev, newAnnotation]);
+            }
+        }
+    }
+    
+    // Reset drag states
+    setDragAction(null);
+    setDragStart(null);
+  };
+  
+  const handleObjectMouseDown = (e: MouseEvent<HTMLDivElement>, obj: EditorObject, action: DragAction = 'move') => {
+    e.stopPropagation();
+    if (activeTool !== 'select') return;
+    
+    setSelectedObjectId(obj.id);
+    setDragAction(action);
+    setDragStart({ x: e.clientX, y: e.clientY });
+  };
+  
+  const handleObjectDoubleClick = (e: MouseEvent<HTMLDivElement>, obj: EditorObject) => {
+    e.stopPropagation();
+    if (obj.type === 'text') {
+      setEditingText(obj);
+      setIsTextEditorOpen(true);
+    }
   };
 
   const tools: { id: Tool; icon: React.ElementType; name: string }[] = [
     { id: 'select', icon: MousePointer2, name: 'Select' },
-    { id: 'text', icon: Type, name: 'Edit Text' },
-    { id: 'image', icon: ImageIcon, name: 'Replace Image' },
+    { id: 'text', icon: Type, name: 'Add Text' },
+    { id: 'image', icon: ImageIcon, name: 'Add Image' },
     { id: 'highlight', icon: Highlighter, name: 'Highlight' },
     { id: 'underline', icon: Underline, name: 'Underline' },
     { id: 'comment', icon: MessageSquarePlus, name: 'Add Comment' },
   ];
   
-    const onDocumentLoadSuccess = ({ numPages }: { numPages: number }): void => {
-    setNumPages(numPages);
+  const getCursor = () => {
+    if (activeTool === 'text') return 'text';
+    if (['highlight', 'underline', 'image'].includes(activeTool)) return 'crosshair';
+    return 'default';
   };
-
+  
+  const visibleObjects = objects.filter(obj => obj.page === pageNumber);
 
   if (!pdfFile) {
     return (
@@ -215,40 +319,71 @@ export function PdfForgeEditor() {
           <main className="flex-1 overflow-auto p-8">
             <div className="mx-auto w-fit">
               <div 
+                ref={viewerRef}
                 className="relative h-[1131px] w-[800px] bg-white shadow-lg"
-                onClick={handleViewerClick}
+                onMouseDown={handleMouseDown}
+                onMouseMove={handleMouseMove}
+                onMouseUp={handleMouseUp}
+                style={{ cursor: getCursor() }}
                 >
                 <Document file={pdfFile} onLoadSuccess={onDocumentLoadSuccess}>
                     <Page pageNumber={pageNumber} width={800} />
                 </Document>
                 
-                {textBlocks.map(block => (
-                  <div
-                    key={block.id}
-                    className={cn("absolute cursor-pointer border-2 border-transparent hover:border-blue-400 hover:border-dashed", {'cursor-text': activeTool === 'text'})}
-                    style={{ left: `${block.x}%`, top: `${block.y}%`, width: `${block.width}%`, height: `${block.height}%` }}
-                    onClick={() => handleTextClick(block)}
-                  />
-                ))}
+                {visibleObjects.map(obj => {
+                    const isSelected = obj.id === selectedObjectId && activeTool === 'select';
+                    const style = {
+                        left: `${obj.x}%`,
+                        top: `${obj.y}%`,
+                        width: `${obj.width}%`,
+                        height: `${obj.height}%`,
+                    };
 
-                {imageBlocks.map(block => (
-                  <div
-                    key={block.id}
-                    className={cn("absolute cursor-pointer border-2 border-transparent hover:border-green-400 hover:border-dashed", {'cursor-pointer': activeTool === 'image'})}
-                    style={{ left: `${block.x}%`, top: `${block.y}%`, width: `${block.width}%`, height: `${block.height}%` }}
-                    onClick={() => activeTool === 'image' && openImagePicker(block.id)}
-                  >
-                     <Image src={block.src} alt="PDF Image" layout="fill" objectFit="cover" data-ai-hint="placeholder graphic" />
-                  </div>
-                ))}
-                
-                {annotations.map(anno => (
-                  <div key={anno.id} style={{ left: `${anno.x}%`, top: `${anno.y}%` }} className="absolute">
-                    {anno.type === 'comment' && <MessageSquarePlus className="h-5 w-5 text-yellow-500 fill-yellow-300" />}
-                  </div>
-                ))}
+                    return (
+                        <div
+                            key={obj.id}
+                            className={cn('absolute', { 'cursor-move': activeTool === 'select' })}
+                            style={style}
+                            onMouseDown={(e) => handleObjectMouseDown(e, obj)}
+                            onDoubleClick={(e) => handleObjectDoubleClick(e, obj)}
+                        >
+                            {obj.type === 'text' && (
+                                <div className="w-full h-full p-1 box-border" dangerouslySetInnerHTML={{ __html: obj.content.replace(/\n/g, '<br>') }} />
+                            )}
+                            {obj.type === 'image' && (
+                                <Image src={obj.src} alt="PDF Image" layout="fill" objectFit="cover" data-ai-hint="user image" />
+                            )}
+                            {obj.type === 'highlight' && (
+                                <div className="w-full h-full bg-yellow-400 opacity-40" />
+                            )}
+                            {obj.type === 'underline' && (
+                                 <div className="w-full h-full border-b-2 border-black" />
+                            )}
+                            {obj.type === 'comment' && (
+                                <MessageSquarePlus className="h-5 w-5 text-yellow-500 fill-yellow-300" />
+                            )}
+
+                            {isSelected && (
+                                <>
+                                  <div className="absolute -inset-0.5 border border-dashed border-blue-500 pointer-events-none" />
+                                  <div 
+                                      className="absolute -right-1 -bottom-1 w-3 h-3 bg-white border border-blue-500 rounded-full cursor-se-resize"
+                                      onMouseDown={(e) => handleObjectMouseDown(e, obj, 'resize-br')}
+                                  />
+                                </>
+                            )}
+                        </div>
+                    );
+                })}
               </div>
             </div>
+             {numPages && (
+              <div className="mt-4 flex justify-center items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => setPageNumber(p => Math.max(1, p - 1))} disabled={pageNumber <= 1}>Previous</Button>
+                <span>Page {pageNumber} of {numPages}</span>
+                <Button variant="outline" size="sm" onClick={() => setPageNumber(p => Math.min(numPages, p + 1))} disabled={pageNumber >= numPages}>Next</Button>
+              </div>
+            )}
           </main>
         </div>
       </div>
@@ -260,7 +395,7 @@ export function PdfForgeEditor() {
           onSave={handleTextSave}
         />
       )}
-      <input type="file" ref={imageInputRef} onChange={handleImageReplace} accept="image/*" className="hidden" />
+      <input type="file" ref={imageInputRef} onChange={handleImageUpload} accept="image/*" className="hidden" />
     </TooltipProvider>
   );
 }
