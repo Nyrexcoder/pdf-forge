@@ -91,62 +91,72 @@ export function PdfForgeEditor() {
   const renderEditsForPage = (page: number) => {
     if (!viewerRef.current) return null;
 
-    const pageEdits = edits.filter((edit) => 'page' in edit && edit.page === page);
-    const globalEdits = edits.filter((edit) => 'page' in edit && edit.page === 'global');
+    const pageEdits = edits.filter(edit => 'page' in edit && edit.page === page);
+    const globalEdits = edits.filter(edit => 'page' in edit && edit.page === 'global');
 
     return [...pageEdits, ...globalEdits].map((edit, index) => {
-      if (!('position' in edit) || !edit.position) {
-        // Handle global edits like findAndReplace which don't have a position.
-        // We could show a summary of these edits somewhere else on the UI.
-        return null;
-      }
+      const hasPosition = 'position' in edit && !!edit.position;
       const style: React.CSSProperties = {
         position: 'absolute',
-        left: `${edit.position.x}px`,
-        top: `${edit.position.y}px`,
+        left: hasPosition ? `${edit.position!.x}px` : '10px',
+        top: hasPosition ? `${edit.position!.y}px` : `${10 + index * 40}px`,
         width: edit.size ? `${edit.size.width}px` : undefined,
         height: edit.size ? `${edit.size.height}px` : undefined,
       };
+
+      if (!hasPosition && (edit.type === 'findAndReplace' || edit.type === 'replaceText' || edit.type === 'highlight' || edit.type === 'addLink')) {
+         style.backgroundColor = 'rgba(255, 255, 0, 0.3)';
+         style.border = '1px dashed #cccc00';
+         style.padding = '2px 5px';
+         style.borderRadius = '3px';
+         style.width = 'auto';
+      }
 
       switch (edit.type) {
         case 'replaceText':
           return (
             <div key={index} style={style} className="bg-blue-200 p-1 rounded">
-              <p className="text-xs text-blue-800">REPLACE WITH:</p>
+              <p className="text-xs text-blue-800">REPLACE "{edit.targetText}" WITH:</p>
               <p className="text-sm font-bold">{edit.newContent}</p>
             </div>
           );
         case 'addImage':
+          if (!hasPosition) return null;
           return (
             <div key={index} style={style} className="border-2 border-dashed border-green-500">
               <Image src={edit.imageUrl} alt="New Image" layout="fill" objectFit="contain" data-ai-hint="placeholder image" />
             </div>
           );
         case 'addShape':
+           if (!hasPosition) return null;
           return (
             <div
               key={index}
               style={{
                 ...style,
-                backgroundColor: edit.shape === 'rectangle' && edit.color ? edit.color : 'transparent',
+                backgroundColor: !edit.borderOnly && edit.color ? edit.color : 'transparent',
                 border: `2px solid ${edit.color || 'red'}`,
                 borderRadius: edit.shape === 'ellipse' ? '50%' : '0',
               }}
             />
           );
         case 'whiteout':
+          if (!hasPosition) return null;
           return <div key={index} style={{ ...style, backgroundColor: 'white' }} />;
         case 'addLink':
           return (
             <div key={index} style={style} className="p-1 bg-gray-200 rounded">
               <a href={edit.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">
-                Link to: {edit.targetText}
+                Link: {edit.targetText}
               </a>
             </div>
           );
         case 'highlight':
-          return <div key={index} style={{ ...style, backgroundColor: 'yellow', opacity: 0.5 }} />;
+          return <div key={index} style={{...style, backgroundColor: 'yellow', opacity: 0.5 }}>
+             <p className="text-xs text-yellow-800">HIGHLIGHT: "{edit.targetText}"</p>
+          </div>;
         case 'addFormField':
+          if (!hasPosition) return null;
           if (edit.fieldType === 'checkbox') {
             return (
               <div key={index} style={style} className="flex items-center gap-2">
@@ -155,13 +165,24 @@ export function PdfForgeEditor() {
               </div>
             );
           }
-          return null; // Other form fields not implemented in this preview
+          return (
+             <div key={index} style={style} className="p-1 border border-dashed border-gray-400">
+              <p className="text-xs text-gray-600">FORM FIELD: {edit.label} ({edit.fieldType})</p>
+            </div>
+          );
         case 'addSignature':
+           if (!hasPosition) return null;
           return (
             <div key={index} style={style} className="p-1 border border-dashed border-black">
               <p style={{ fontFamily: 'cursive', fontSize: '24px' }}>{edit.signatureText}</p>
             </div>
           );
+        case 'findAndReplace':
+          return (
+             <div key={index} style={style}>
+              <p className="text-xs text-purple-800">FIND "{edit.find}" and REPLACE with "{edit.replace}"</p>
+            </div>
+          )
         default:
           return null;
       }
@@ -264,5 +285,3 @@ export function PdfForgeEditor() {
     </div>
   );
 }
-
-    
