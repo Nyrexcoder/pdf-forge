@@ -186,7 +186,7 @@ export function PdfForgeEditor() {
     const scale = pageRect.width / (textItems[pageNumber][0]?.transform[0] * textItems[pageNumber][0]?.width / textItems[pageNumber][0]?.str.length);
 
     return (
-      <>
+      <React.Fragment key={`overlay-${pageNumber}`}>
         {Object.values(edits).filter(e => e.page === pageNumber).map(edit => (
           editingId !== edit.id && (
             <div
@@ -224,7 +224,7 @@ export function PdfForgeEditor() {
                 }}
             />
         )}
-      </>
+      </React.Fragment>
     );
   };
 
@@ -294,3 +294,5 @@ export function PdfForgeEditor() {
     </div>
   );
 }
+
+    
