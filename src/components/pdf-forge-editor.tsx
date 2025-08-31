@@ -84,13 +84,13 @@ export function PdfForgeEditor() {
 
   const pdfDocument = useMemo(() => {
     if (!pdfFile) return null;
+    // Using an immediately-invoked async function to get the promise
     return pdfjs.getDocument(URL.createObjectURL(pdfFile)).promise;
   }, [pdfFile]);
   
   useEffect(() => {
     if (inlineEditingId && editingDivRef.current) {
         editingDivRef.current.focus();
-        // Move cursor to the end
         const range = document.createRange();
         const sel = window.getSelection();
         range.selectNodeContents(editingDivRef.current);
@@ -109,6 +109,8 @@ export function PdfForgeEditor() {
     const { items } = textLayer;
     const page = textLayer.pageNumber;
     const { width: viewerWidth, height: viewerHeight } = viewerRef.current.getBoundingClientRect();
+    
+    // The viewport needs to be fetched from the loaded PDF document promise.
     const pdfPage = await pdfDocument.then(doc => doc.getPage(page));
     const viewport = pdfPage.getViewport({ scale: 1 });
     const scaleX = viewerWidth / viewport.width;
@@ -117,8 +119,7 @@ export function PdfForgeEditor() {
     const extractedTextBlocks: TextBlock[] = items.map((item: TextItem, index: number) => {
         const tx = item.transform[4] * scaleX;
         const ty = item.transform[5] * scaleY;
-        const fontHeight = item.transform[0] * scaleY;
-
+        const fontHeight = Math.sqrt(item.transform[0] * item.transform[0] + item.transform[1] * item.transform[1]);
 
         return {
             id: `pdf-text-${page}-${index}`,
@@ -130,7 +131,7 @@ export function PdfForgeEditor() {
             height: (item.height * scaleY / viewerHeight) * 100,
             page,
             fontName: item.fontName,
-            fontSize: fontHeight,
+            fontSize: fontHeight * scaleY,
         };
     });
     
@@ -196,19 +197,21 @@ export function PdfForgeEditor() {
   };
   
   const handleMouseDown = (e: MouseEvent<HTMLDivElement>) => {
-    if (!viewerRef.current) return;
     const target = e.target as HTMLElement;
 
+    // Save content if clicking away from an active editor
+    if (inlineEditingId && !target.closest(`[data-object-id="${inlineEditingId}"]`)) {
+      const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
+      if (editor) {
+        handleInlineTextSave(inlineEditingId, editor.innerText);
+      } else {
+        // If the editor element isn't found, just clear the state
+        setInlineEditingId(null);
+      }
+    }
+    
     // Deselect if clicking on canvas bg
-    if (target === viewerRef.current || target.closest('.react-pdf__Page')) {
-        if (inlineEditingId && !target.closest(`[data-object-id="${inlineEditingId}"]`)) {
-            const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
-            if (editor) {
-              handleInlineTextSave(inlineEditingId, editor.innerText);
-            } else {
-              setInlineEditingId(null);
-            }
-        }
+    if (target === viewerRef.current || target.closest('.react-pdf__Page__canvas-wrapper')) {
         setSelectedObjectId(null);
     }
     
@@ -293,30 +296,24 @@ export function PdfForgeEditor() {
   const handleObjectMouseDown = (e: MouseEvent<HTMLDivElement>, obj: EditorObject, action: DragAction = 'move') => {
     e.stopPropagation();
 
-    if (obj.type === 'text' && obj.id.startsWith('pdf-text-')) {
-        // If there's an active editor, save its content first.
-        if (inlineEditingId && inlineEditingId !== obj.id) {
-            const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
-            if (editor) {
-              handleInlineTextSave(inlineEditingId, editor.innerText);
-            }
+    // If there's an active editor that is not the clicked object, save its content first.
+    if (inlineEditingId && inlineEditingId !== obj.id) {
+        const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
+        if (editor) {
+            handleInlineTextSave(inlineEditingId, editor.innerText);
         }
-        // Then, set the new editor.
+    }
+    
+    setSelectedObjectId(obj.id);
+    
+    if (obj.type === 'text' && obj.id.startsWith('pdf-text-')) {
         setInlineEditingId(obj.id);
-        setSelectedObjectId(obj.id);
-        return; // Prevent drag from starting immediately
+        // Don't set drag action for text, as we want to edit it.
+        return; 
     }
     
     if (activeTool !== 'select') return;
 
-    if(inlineEditingId) {
-      const editor = document.querySelector(`[data-object-id="${inlineEditingId}"] .inline-editor`) as HTMLDivElement;
-      if (editor) {
-        handleInlineTextSave(inlineEditingId, editor.innerText);
-      }
-    }
-    
-    setSelectedObjectId(obj.id);
     setDragAction(action);
     setDragStart({ x: e.clientX, y: e.clientY });
   };
@@ -587,5 +584,4 @@ export function PdfForgeEditor() {
   );
 }
 
-    
     
