@@ -1,13 +1,14 @@
 
 'use client';
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import * as React from 'react';
+import { useState, useRef, useCallback } from 'react';
 import {
   FileText,
   Download,
   UploadCloud,
 } from 'lucide-react';
-import type { PDFDocumentProxy, PageProps } from 'react-pdf/dist/cjs/shared/types';
+import type { PDFDocumentProxy } from 'react-pdf/dist/cjs/shared/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
@@ -79,7 +80,7 @@ export function PdfForgeEditor() {
   };
 
   const handleDownload = async () => {
-    if (!pdfFile) return;
+    if (!pdfFile || !pdfDocument) return;
 
     toast({
       title: 'Applying Changes...',
@@ -95,13 +96,13 @@ export function PdfForgeEditor() {
       for (const edit of Object.values(edits)) {
         if (edit.text !== edit.originalText) {
           const page = pages[edit.page - 1];
-          const { width, height } = page.getSize();
           
-          const pdfjsViewport = await pdfDocument!.getPage(edit.page).then(p => p.getViewport({ scale: 1 }));
+          const pdfjsPage = await pdfDocument.getPage(edit.page);
+          const viewport = pdfjsPage.getViewport({ scale: 1 });
           
           const textX = edit.x;
           // pdf-lib y-coord is from bottom, pdf.js is from top
-          const textY = pdfjsViewport.height - edit.y - edit.height;
+          const textY = viewport.height - edit.y - edit.height;
 
           // White-out the original text
           page.drawRectangle({
@@ -180,10 +181,6 @@ export function PdfForgeEditor() {
 
     const pageDiv = viewerRef.current.querySelector(`.react-pdf__Page[data-page-number="${pageNumber}"]`) as HTMLDivElement;
     if (!pageDiv) return null;
-    
-    const pageRect = pageDiv.getBoundingClientRect();
-    const viewerRect = viewerRef.current.getBoundingClientRect();
-    const scale = pageRect.width / (textItems[pageNumber][0]?.transform[0] * textItems[pageNumber][0]?.width / textItems[pageNumber][0]?.str.length);
 
     return (
       <React.Fragment key={`overlay-${pageNumber}`}>
@@ -191,7 +188,7 @@ export function PdfForgeEditor() {
           editingId !== edit.id && (
             <div
               key={edit.id}
-              className="absolute text-transparent"
+              className="absolute text-transparent pointer-events-none"
               style={{
                 left: `${edit.x}px`,
                 top: `${edit.y}px`,
@@ -212,7 +209,7 @@ export function PdfForgeEditor() {
                 value={edits[editingId].text}
                 onChange={(e) => handleEditChange(editingId, e.target.value)}
                 onBlur={handleEditBlur}
-                className="absolute bg-white/70 border border-blue-500 z-10 resize-none overflow-hidden p-0 m-0"
+                className="absolute bg-blue-200/50 border border-blue-500 z-10 resize-none overflow-hidden p-0 m-0"
                 style={{
                     left: `${edits[editingId].x}px`,
                     top: `${edits[editingId].y}px`,
@@ -267,27 +264,33 @@ export function PdfForgeEditor() {
       </header>
       <div className="flex-1 overflow-auto p-8" ref={viewerRef}>
         <Document file={pdfFile} onLoadSuccess={onDocumentLoadSuccess} loading="Loading PDF...">
-          {Array.from(new Array(numPages), (el, index) => (
-              <Page
-                key={`page_${index + 1}`}
-                pageNumber={index + 1}
-                width={800}
-                className="relative mb-4 shadow-lg"
-                onGetTextSuccess={(items) => onTextLayerSuccess(index + 1, items)}
-                customTextRenderer={({str, itemIndex}) => {
-                    const pageItems = textItems[index + 1] || [];
-                    const item = pageItems[itemIndex];
-                    if (!item) return str;
-                    return (
-                        <span onClick={() => handleTextClick(item, index + 1)}>
-                            {str}
-                        </span>
-                    );
-                }}
-              />
-          ))}
-          <div className="absolute inset-0 pointer-events-none">
-            {Array.from(new Array(numPages), (el, index) => renderTextLayerOverlay(index + 1))}
+          <div className="relative">
+            {Array.from(new Array(numPages), (el, index) => (
+                <Page
+                  key={`page_${index + 1}`}
+                  pageNumber={index + 1}
+                  width={800}
+                  className="relative mb-4 shadow-lg"
+                  onGetTextSuccess={(items) => onTextLayerSuccess(index + 1, items)}
+                  customTextRenderer={({str, itemIndex}) => {
+                      const pageItems = textItems[index + 1] || [];
+                      const item = pageItems[itemIndex];
+                      if (!item) return str;
+                      
+                      const id = `p${index + 1}-${item.transform[4]}-${item.transform[5]}`;
+                      const currentText = edits[id]?.text || str;
+
+                      return (
+                          <span onClick={() => handleTextClick(item, index + 1)}>
+                              {currentText}
+                          </span>
+                      );
+                  }}
+                />
+            ))}
+            <div className="absolute inset-0 pointer-events-none">
+              {Array.from(new Array(numPages), (el, index) => renderTextLayerOverlay(index + 1))}
+            </div>
           </div>
         </Document>
       </div>
